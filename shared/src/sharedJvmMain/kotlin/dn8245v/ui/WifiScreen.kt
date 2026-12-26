@@ -1,48 +1,78 @@
 package dn8245v.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dn8245v.AppState
 import dn8245v.router.*
 
 @Composable
 fun WifiScreen(app: AppState) {
-    val networks = rememberLoaded(app) { it.wifi() }
-    val hours = rememberLoaded(app) { it.wifiOffHours() }
     var editing by remember { mutableStateOf<WifiNetwork?>(null) }
-    var editingHours by remember { mutableStateOf(false) }
+    var turningOff by remember { mutableStateOf<WifiNetwork?>(null) }
+    var editingHours by remember { mutableStateOf<WifiOffHours?>(null) }
+    val idle = app.working == null
+    fun turn(n: WifiNetwork, on: Boolean) = app.change("Turning ${n.ssid} ${if (on) "on" else "off"}…", "${n.ssid} is ${if (on) "on" else "off"}.", app.wifi) { it.setWifi(n.id, WifiChange(enabled = on)) }
     Page {
-        if (networks.value == null) item { Section("Wi-Fi networks") { Show(networks) {} } }
-        items(networks.value.orEmpty(), key = { it.id }) { n ->
-            Section(n.ssid, n.link.label, { TextButton({ editing = n }, enabled = app.working == null) { Text("Edit") } }) {
-                var shown by remember { mutableStateOf(false) }
-                SwitchRow("On", n.enabled, app.working == null, if (n.enabled) null else "Nobody can join this network.") { on ->
-                    app.change("Turning ${n.ssid} ${if (on) "on" else "off"}…", "${n.ssid} is ${if (on) "on" else "off"}.", networks::reload) { it.setWifi(n.id, WifiChange(enabled = on)) }
-                }
-                Fact("Security", n.security)
-                if (n.password != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { Fact("Password", if (shown) n.password else "••••••••") }
-                    TextButton({ shown = !shown }) { Text(if (shown) "Hide" else "Show") }
-                }
-                Fact("Channel", if (n.channel == 0) "Automatic" else "${n.channel ?: "?"}")
-                n.width?.let { Fact("Channel width", "$it MHz") }
-                Fact("Name visible to others", if (n.hidden) "No" else "Yes")
-            }
-        }
+        val networks = app.wifi.value
+        app.wifi.problem?.let { item(span = StaggeredGridItemSpan.FullLine) { Problem(it) { app.refresh(listOf(app.wifi)) } } }
+        if (networks == null && app.wifi.problem == null) items(2) { Section("Wi-Fi", AppIcons.Wifi) { repeat(4) { Blank() } } }
+        items(networks.orEmpty(), key = { it.id }) { n -> NetworkCard(n, idle, { on -> if (on) turn(n, true) else turningOff = n }) { editing = n } }
         item {
-            Section("Turn Wi-Fi off at set hours", "Both networks go off, and cable devices stay online.", { if (hours.value != null) TextButton({ editingHours = true }, enabled = app.working == null) { Text("Edit") } }) {
-                Show(hours) { h -> Fact("Schedule", if (h.enabled) "${clock(h.start)} to ${clock(h.stop)}, ${days(h.days)}" else "Off") }
+            Section("Off hours", AppIcons.Clock, "Turn both networks off at set times. Cable devices stay online.", { app.offHours.value?.let { h -> EditButton(idle) { editingHours = h } } }) {
+                Show(app.offHours, { app.refresh(listOf(app.offHours)) }) { h -> Fact("Schedule", if (h.enabled) "${clock(h.start)} to ${clock(h.stop)}, ${days(h.days)}" else "Off") }
             }
         }
     }
-    editing?.let { n -> WifiDialog(n, { editing = null }) { c -> app.change("Changing ${n.ssid}. This can take a minute…", "Wi-Fi settings saved.", networks::reload) { it.setWifi(n.id, c) } } }
-    if (editingHours) hours.value?.let { h ->
-        HoursDialog(h, { editingHours = false }) { want -> app.change("Changing the Wi-Fi schedule…", "Schedule saved.", hours::reload) { it.setWifiOffHours(want) } }
+    editing?.let { n -> WifiDialog(n, { editing = null }) { c -> app.change("Changing ${n.ssid}. This can take a minute…", "Wi-Fi settings saved.", app.wifi) { it.setWifi(n.id, c) } } }
+    turningOff?.let { n -> ConfirmDialog("Turn off ${n.ssid}?", "Every device on this network disconnects. If this device uses it, turn it back on from the other network or a cable.", "Turn off", { turningOff = null }) { turn(n, false) } }
+    editingHours?.let { h ->
+        HoursDialog(h, { editingHours = null }) { want -> app.change("Changing the Wi-Fi schedule…", "Schedule saved.", app.offHours) { it.setWifiOffHours(want) } }
+    }
+}
+
+@Composable
+private fun NetworkCard(n: WifiNetwork, idle: Boolean, onTurn: (Boolean) -> Unit, onEdit: () -> Unit) = Panel {
+    val c = MaterialTheme.colorScheme
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (n.enabled) Badge(AppIcons.Wifi) else Badge(AppIcons.Wifi, c.onSurfaceVariant, c.surfaceVariant)
+        Column(Modifier.weight(1f)) {
+            Text(n.ssid, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Note(n.link.label + if (n.enabled) "" else ", off")
+        }
+        AppSwitch(n.enabled, idle, onTurn, Modifier.semantics { contentDescription = "${n.ssid} on or off" })
+    }
+    if (n.password != null) PasswordRow(n.password)
+    Fact("Security", n.security)
+    Fact("Channel", (if (n.channel == 0) "Automatic" else "${n.channel ?: "?"}") + (n.width?.let { ", $it MHz wide" } ?: ""))
+    Fact("Name visible to others", if (n.hidden) "No" else "Yes")
+    FilledTonalButton(onEdit, Modifier.fillMaxWidth(), enabled = idle) { Text("Change name, password and channel") }
+}
+
+@Composable
+private fun PasswordRow(password: String) {
+    var shown by remember { mutableStateOf(false) }
+    @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.background) {
+        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                Text("Password", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (shown) password else "••••••••", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            }
+            IconButton({ shown = !shown }) { Icon(if (shown) AppIcons.EyeOff else AppIcons.Eye, if (shown) "Hide the password" else "Show the password", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            IconButton({ clipboard.setText(AnnotatedString(password)) }) { Icon(AppIcons.Copy, "Copy the password", Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
     }
 }
 
@@ -59,7 +89,7 @@ private fun WifiDialog(n: WifiNetwork, onClose: () -> Unit, onSave: (WifiChange)
         ssid = ssid.takeIf { it != n.ssid }, password = password.takeIf { it.isNotEmpty() && it != n.password }, security = security.takeIf { it != n.security },
         hidden = hidden.takeIf { it != n.hidden }, channel = channel.takeIf { it != n.channel }, width = width.takeIf { it != n.width }, wps = wps.takeIf { it != n.wps },
     )
-    FormDialog("${n.link.label} network", onClose, save = if (change != WifiChange() && ssid.isNotBlank() && (change.password == null || password.length in 8..63)) ({ onSave(change) }) else null) {
+    FormSheet("${n.link.label} network", onClose, save = if (change != WifiChange() && ssid.isNotBlank() && (change.password == null || password.length in 8..63)) ({ onSave(change) }) else null) {
         Field("Name", ssid) { ssid = it }
         if (security != "Open") Field("Password", password, secret = true, hint = "At least 8 characters") { password = it }
         Choices("Security", (listOf(n.security) + HuaweiRouter.SECURITY_FIELDS.keys).distinct(), security, { it }) { security = it }
@@ -85,7 +115,7 @@ private fun HoursDialog(h: WifiOffHours, onClose: () -> Unit, onSave: (WifiOffHo
     val a = parseClock(start)
     val b = parseClock(stop)
     val want = if (!enabled) h.copy(enabled = false) else if (a != null && b != null && a != b && chosen.isNotEmpty()) WifiOffHours(true, a, b, chosen) else null
-    FormDialog("Wi-Fi off hours", onClose, save = want?.takeIf { it != h }?.let { { onSave(it) } }) {
+    FormSheet("Wi-Fi off hours", onClose, save = want?.takeIf { it != h }?.let { { onSave(it) } }) {
         SwitchRow("Use a schedule", enabled) { enabled = it }
         if (enabled) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -1,14 +1,13 @@
 package dn8245v.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dn8245v.AppState
+import dn8245v.Loaded
 import dn8245v.router.*
 
 private val DNS = linkedMapOf(
@@ -18,83 +17,86 @@ private val DNS = linkedMapOf(
 
 @Composable
 fun NetworkScreen(app: AppState) {
-    val lan = rememberLoaded(app) { it.lan() }
-    val sites = rememberLoaded(app) { it.siteBlocking() }
-    val forwards = rememberLoaded(app) { it.forwards() }
-    val dmz = rememberLoaded(app) { it.dmz() }
-    val ddns = rememberLoaded(app) { it.ddns() }
-    var dialog by remember { mutableStateOf("") }
-    val close = { dialog = "" }
+    // The open dialog keeps the values it started with, so a refresh behind it can't change the form.
+    var dialog by remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
+    val close = { dialog = null }
     val idle = app.working == null
-
-    @Composable fun edit(id: String, ready: Boolean, label: String = "Edit") { if (ready) TextButton({ dialog = id }, enabled = idle) { Text(label) } }
+    fun again(l: Loaded<*>): () -> Unit = { app.refresh(listOf(l)) }
 
     Page {
         item {
-            Section("DNS", "Looks up every website for every device in your home.", { edit("dns", lan.value != null) }) {
-                Show(lan) { l -> Fact("Server", DNS.entries.firstOrNull { it.value == l.dns }?.key ?: l.dns.joinToString(", ")) }
+            Section("DNS", AppIcons.Dns, "Looks up every website for every device in your home.", { app.lan.value?.let { l -> EditButton(idle) { dialog = { DnsDialog(l, close) { want -> app.change("Changing DNS…", "DNS saved. Devices pick it up when they reconnect.", app.lan) { it.setLan(want) } } } } } }) {
+                Show(app.lan, again(app.lan)) { l -> Fact("Server", DNS.entries.firstOrNull { it.value == l.dns }?.key ?: l.dns.joinToString(", ")) }
             }
         }
         item {
-            Section("Blocked websites", "One list, for the devices you choose on the Devices screen.", { edit("site", sites.value != null, "Add") }) {
-                Show(sites) { s ->
+            Section("Blocked websites", AppIcons.Web, "One list, for the devices you choose on the Devices screen.", { if (app.sites.value != null) AddButton(idle) { dialog = { SiteDialog(app, close) } } }) {
+                Show(app.sites, again(app.sites)) { s ->
                     if (s.sites.isEmpty()) Note("No websites are blocked.")
-                    for (site in s.sites) Removable(site, null, idle) { app.change("Removing $site…", "$site is no longer blocked.", sites::reload) { it.removeBlockedSite(site) } }
+                    for (site in s.sites) Removable(site, null, idle) { app.change("Removing $site…", "$site is no longer blocked.", app.sites) { it.removeBlockedSite(site) } }
                     if (s.sites.isNotEmpty()) Fact("Devices it applies to", if ("FF:FF:FF:FF:FF:FF" in s.macs) "All" else "${s.macs.size}")
                 }
             }
         }
         item {
-            Section("Port forwarding", "Lets games and servers at home be reached from the internet.", { edit("forward", forwards.value != null, "Add") }) {
-                Show(forwards) { all ->
+            Section("Port forwarding", AppIcons.Swap, "Lets games and servers at home be reached from the internet.", {
+                if (app.forwards.value != null) AddButton(idle) { dialog = { ForwardDialog(app, close) { f -> app.change("Adding the rule…", "Port rule saved.", app.forwards) { it.addForward(f) } } } }
+            }) {
+                Show(app.forwards, again(app.forwards)) { all ->
                     if (all.isEmpty()) Note("No ports are forwarded.")
                     for (f in all) Removable(f.name.ifEmpty { "Rule" } + if (f.enabled) "" else " (off)", "${f.protocol} ${range(f.externalStart, f.externalEnd)} to ${f.internalIp}, port ${range(f.internalPort, f.internalPort + f.externalEnd - f.externalStart)}", idle) {
-                        app.change("Removing the rule…", "Rule removed.", forwards::reload) { it.removeForward(f.id) }
+                        app.change("Removing the rule…", "Rule removed.", app.forwards) { it.removeForward(f.id) }
                     }
                 }
             }
         }
         item {
-            Section("Addresses at home", action = { edit("lan", lan.value != null) }) {
-                Show(lan) { l ->
+            Section("Addresses at home", AppIcons.Pin, action = { app.lan.value?.let { l -> EditButton(idle) { dialog = { LanDialog(l, close) { want -> app.change("Changing addresses…", "Addresses saved.", app.lan) { it.setLan(want) } } } } } }) {
+                Show(app.lan, again(app.lan), lines = 3) { l ->
                     Fact("Router address", l.routerIp)
-                    Fact("Give devices an address automatically", if (l.dhcp) "On" else "Off")
-                    Fact("Addresses it gives out", "${l.rangeStart} to ${l.rangeEnd}")
+                    Fact("Automatic addresses", if (l.dhcp) "On" else "Off")
+                    Fact("Range", "${l.rangeStart} to ${l.rangeEnd}")
                 }
             }
         }
         item {
-            Section("DMZ", "Sends every unexpected connection from the internet to one device. Only use it when port forwarding is not enough.", { edit("dmz", dmz.value != null) }) {
-                Show(dmz) { Fact("Device", if (it.enabled) it.ip else "Off") }
+            Section("DMZ", AppIcons.Shield, "Sends every unexpected connection from the internet to one device. Only use it when port forwarding is not enough.", { app.dmz.value?.let { d -> EditButton(idle) { dialog = { DmzDialog(app, d, close) } } } }) {
+                Show(app.dmz, again(app.dmz)) { Fact("Device", if (it.enabled) it.ip else "Off") }
             }
         }
         item {
-            Section("Dynamic DNS", "A fixed name for your home when your address changes.", { edit("ddns", ddns.value != null) }) {
-                Show(ddns) { Fact("Name", if (it.enabled) it.host else "Off") }
+            Section("Dynamic DNS", AppIcons.Link, "A fixed name for your home when your address changes.", {
+                app.ddns.value?.let { d -> EditButton(idle) { dialog = { DdnsDialog(d, close) { want, password -> app.change("Changing dynamic DNS…", "Dynamic DNS saved.", app.ddns) { it.setDdns(want, password) } } } } }
+            }) {
+                Show(app.ddns, again(app.ddns)) { Fact("Name", if (it.enabled) it.host else "Off") }
             }
         }
     }
+    dialog?.invoke()
+}
 
-    when (dialog) {
-        "dns" -> lan.value?.let { l -> DnsDialog(l, close) { want -> app.change("Changing DNS…", "DNS saved. Devices pick it up when they reconnect.", lan::reload) { it.setLan(want) } } }
-        "lan" -> lan.value?.let { l -> LanDialog(l, close) { want -> app.change("Changing addresses…", "Addresses saved.", lan::reload) { it.setLan(want) } } }
-        "site" -> {
-            var site by remember { mutableStateOf("") }
-            FormDialog("Block a website", close, "Block", HuaweiRouter.normalSite(site)?.let { s -> { app.change("Blocking $s…", "$s is on the list.", sites::reload) { it.addBlockedSite(s) } } }) {
-                Field("Website", site, hint = "Like example.com") { site = it }
-                Note("The router's filter can miss apps, and browsers that use their own secure DNS.")
-            }
-        }
-        "forward" -> ForwardDialog(app, close) { f -> app.change("Adding the rule…", "Port rule saved.", forwards::reload) { it.addForward(f) } }
-        "dmz" -> dmz.value?.let { d ->
-            var on by remember { mutableStateOf(d.enabled) }
-            var ip by remember { mutableStateOf(d.ip) }
-            FormDialog("DMZ", close, save = if (!on || HuaweiRouter.ipNumber(ip) != null) ({ app.change("Changing the DMZ…", "DMZ setting saved.", dmz::reload) { it.setDmz(Dmz(on, ip.trim())) } }) else null) {
-                SwitchRow("Use a DMZ", on) { on = it }
-                if (on) { DevicePicker(app, ip) { ip = it }; Note("This device will be open to the whole internet.") }
-            }
-        }
-        "ddns" -> ddns.value?.let { d -> DdnsDialog(d, close) { want, password -> app.change("Changing dynamic DNS…", "Dynamic DNS saved.", ddns::reload) { it.setDdns(want, password) } } }
+@Composable
+fun EditButton(enabled: Boolean, onClick: () -> Unit) = IconButton(onClick, enabled = enabled) { Icon(AppIcons.Edit, "Edit", Modifier.size(20.dp), if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline) }
+
+@Composable
+private fun AddButton(enabled: Boolean, onClick: () -> Unit) = IconButton(onClick, enabled = enabled) { Icon(AppIcons.Add, "Add", tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline) }
+
+@Composable
+private fun SiteDialog(app: AppState, onClose: () -> Unit) {
+    var site by remember { mutableStateOf("") }
+    FormSheet("Block a website", onClose, "Block", HuaweiRouter.normalSite(site)?.let { s -> { app.change("Blocking $s…", "$s is on the list.", app.sites) { it.addBlockedSite(s) } } }) {
+        Field("Website", site, hint = "Like example.com") { site = it }
+        Note("The router's filter can miss apps, and browsers that use their own secure DNS.")
+    }
+}
+
+@Composable
+private fun DmzDialog(app: AppState, d: Dmz, onClose: () -> Unit) {
+    var on by remember { mutableStateOf(d.enabled) }
+    var ip by remember { mutableStateOf(d.ip) }
+    FormSheet("DMZ", onClose, save = if (!on || HuaweiRouter.ipNumber(ip) != null) ({ app.change("Changing the DMZ…", "DMZ setting saved.", app.dmz) { it.setDmz(Dmz(on, ip.trim())) } }) else null) {
+        SwitchRow("Use a DMZ", on) { on = it }
+        if (on) { DevicePicker(app, ip) { ip = it }; Note("This device will be open to the whole internet.") }
     }
 }
 
@@ -105,7 +107,7 @@ private fun Removable(title: String, about: String?, enabled: Boolean, onRemove:
     var asking by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Text(title); if (about != null) Note(about) }
-        IconButton({ asking = true }, enabled = enabled) { Icon(Icons.Default.Delete, "Remove $title") }
+        IconButton({ asking = true }, Modifier.offset(x = 12.dp), enabled = enabled) { Icon(AppIcons.Delete, "Remove $title", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
     if (asking) ConfirmDialog("Remove $title?", "You can add it again later.", "Remove", { asking = false }, onRemove)
 }
@@ -114,7 +116,7 @@ private fun Removable(title: String, about: String?, enabled: Boolean, onRemove:
 @Composable
 private fun DevicePicker(app: AppState, ip: String, onPick: (String) -> Unit) {
     Field("Device address", ip) { onPick(it) }
-    val online = app.devices.orEmpty().filter { it.online && it.ip.isNotEmpty() }
+    val online = app.devices.value.orEmpty().filter { it.online && it.ip.isNotEmpty() }
     if (online.isNotEmpty()) Choices("Online now", online.map { it.ip }, ip, { a -> app.nameOf(online.first { it.ip == a }) }, onPick)
 }
 
@@ -125,7 +127,7 @@ private fun DnsDialog(l: LanSettings, onClose: () -> Unit, onSave: (LanSettings)
     var second by remember { mutableStateOf(l.dns.getOrElse(1) { "" }) }
     val dns = DNS[choice] ?: listOf(first.trim(), second.trim()).filter { it.isNotEmpty() }
     val good = choice != "Other" || (dns.isNotEmpty() && dns.all { HuaweiRouter.ipNumber(it) != null })
-    FormDialog("DNS", onClose, save = if (good && dns != l.dns) ({ onSave(l.copy(dns = dns)) }) else null) {
+    FormSheet("DNS", onClose, save = if (good && dns != l.dns) ({ onSave(l.copy(dns = dns)) }) else null) {
         Choices("Server", DNS.keys.toList() + "Other", choice, { it }) { choice = it }
         if (choice == "Other") { Field("First server", first, number = true) { first = it }; Field("Second server (optional)", second, number = true) { second = it } }
         else if (dns.isNotEmpty()) Note(dns.joinToString(" and "))
@@ -139,7 +141,7 @@ private fun LanDialog(l: LanSettings, onClose: () -> Unit, onSave: (LanSettings)
     var from by remember { mutableStateOf(l.rangeStart) }
     var to by remember { mutableStateOf(l.rangeEnd) }
     val want = l.copy(dhcp = dhcp, rangeStart = from.trim(), rangeEnd = to.trim())
-    FormDialog("Addresses at home", onClose, save = if (want != l && listOf(from, to).all { HuaweiRouter.ipNumber(it) != null }) ({ onSave(want) }) else null) {
+    FormSheet("Addresses at home", onClose, save = if (want != l && listOf(from, to).all { HuaweiRouter.ipNumber(it) != null }) ({ onSave(want) }) else null) {
         SwitchRow("Give devices an address automatically", dhcp) { dhcp = it }
         if (!dhcp) Note("With this off, new devices can't get online unless you set their address by hand.")
         Field("First address", from, number = true) { from = it }
@@ -160,7 +162,7 @@ private fun ForwardDialog(app: AppState, onClose: () -> Unit, onSave: (PortForwa
     val b = if (to.isBlank()) a else port(to)
     val c = if (inside.isBlank()) a else port(inside)
     val rule = if (a != null && b != null && c != null && b >= a && HuaweiRouter.ipNumber(ip) != null) PortForward("", name.trim(), true, protocol, a, b, ip.trim(), c) else null
-    FormDialog("Forward a port", onClose, "Add", rule?.let { { onSave(it) } }) {
+    FormSheet("Forward a port", onClose, "Add", rule?.let { { onSave(it) } }) {
         Field("Name", name) { name = it }
         Choices("Type", HuaweiRouter.PROTOCOLS, protocol, { if (it == "TCP/UDP") "Both" else it }) { protocol = it }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -180,7 +182,7 @@ private fun DdnsDialog(d: Ddns, onClose: () -> Unit, onSave: (Ddns, String) -> U
     var user by remember { mutableStateOf(d.username) }
     var password by remember { mutableStateOf("") }
     val complete = host.isNotBlank() && user.isNotBlank() && (provider == d.provider || password.isNotEmpty())
-    FormDialog("Dynamic DNS", onClose, save = if (complete || (!on && d.host.isNotEmpty())) ({ onSave(Ddns(on, provider, host.trim(), user.trim()), password) }) else null) {
+    FormSheet("Dynamic DNS", onClose, save = if (complete || (!on && d.host.isNotEmpty())) ({ onSave(Ddns(on, provider, host.trim(), user.trim()), password) }) else null) {
         SwitchRow("Use dynamic DNS", on) { on = it }
         Choices("Provider", (HuaweiRouter.DDNS_SERVERS.keys + provider).toList(), provider, { it }) { provider = it }
         Field("Your domain", host) { host = it }

@@ -219,18 +219,39 @@ class HuaweiRouter(
         signedInAt = 0 // the session does not survive a restart, and signing in again is not a tug of war
     }
 
-    // ---- devices
+    // ---- answers kept for half a minute, because the router is slow to build their pages
 
-    private class Rules(val at: Long, val blocked: Map<String, String>, val limits: Map<String, Pair<Double?, Double?>>)
-    private var rules: Rules? = null
+    private inner class Kept<T : Any>(private val read: () -> T) {
+        private var at = 0L
+        private var value: T? = null
+        val stale get() = value == null || clock() - at !in 0..30_000
+        fun get(): T = value.takeUnless { stale } ?: read().also { value = it; at = clock() }
+        fun forget() { value = null }
+    }
+
+    private val wifiBlocks = Kept { blockedMacs(WIFI_FILTER) }
+    private val cableBlocks = Kept { blockedMacs(CABLE_FILTER) }
+    private val speedLimits = Kept { optional { limits() }.orEmpty() }
+    private val rules = listOf(wifiBlocks, cableBlocks, speedLimits)
+    private val connection = Kept { findInternetConnection() }
+
+    /**
+     * Reads one rule page that [devices] needs and that is out of date. True while more are left. Calling this first
+     * keeps [devices] short, so a waiting screen gets its turn between the pages.
+     */
+    fun refreshRules(): Boolean {
+        rules.firstOrNull { it.stale }?.get()
+        return rules.any { it.stale }
+    }
+
+    // ---- devices
 
     fun devices(): List<Device> {
         val users = PageData.objects(page(DEVICES, emptyMap()), "USERDevice", "USERDeviceNew")
         val stations = PageData.objects(page("html/amp/wlaninfo/getassociateddeviceinfo.asp", emptyMap()), "stAssociatedDevice")
             .filter { MAC.matches(it.at(1)) }.associateBy { normalMac(it[1]) }
-        // The rule pages are slow for the router to build, so they are read twice a minute or right after a change.
-        val rules = rules?.takeIf { clock() - it.at in 0..30_000 }
-            ?: Rules(clock(), blockedMacs(), optional { limits() }.orEmpty()).also { rules = it }
+        val blocks = wifiBlocks.get() + cableBlocks.get()
+        val limits = speedLimits.get()
 
         val out = linkedMapOf<String, Device>()
         for (u in users) {
@@ -240,9 +261,9 @@ class HuaweiRouter(
             val station = stations[mac]
             val instance = station?.at(0)?.let { WLAN_INSTANCE.find(it)?.groupValues?.get(1) } ?: Regex("""^SSID(\d+)""").find(u.at(3))?.groupValues?.get(1)
             val online = u.at(6).equals("online", true)
-            val limit = rules.limits[mac]
+            val limit = limits[mac]
             out[mac] = Device(
-                mac, u.at(1), u.at(9).takeIf { it != "--" }.orEmpty(), online, mac in rules.blocked,
+                mac, u.at(1), u.at(9).takeIf { it != "--" }.orEmpty(), online, mac in blocks,
                 when {
                     instance != null -> wifiLink(instance)
                     u.at(3).startsWith("LAN") -> Link.Cable
@@ -254,7 +275,7 @@ class HuaweiRouter(
                 downLimitMbps = limit?.first, upLimitMbps = limit?.second,
             )
         }
-        for ((mac, name) in rules.blocked) if (mac !in out) out[mac] = Device(mac, "", name, online = false, blocked = true, link = Link.Unknown)
+        for ((mac, name) in blocks) if (mac !in out) out[mac] = Device(mac, "", name, online = false, blocked = true, link = Link.Unknown)
         return out.values.toList()
     }
 
@@ -278,16 +299,15 @@ class HuaweiRouter(
         )
     }
 
-    private fun blockedMacs(): Map<String, String> =
-        listOf(WIFI_FILTER, CABLE_FILTER).mapNotNull { optional { filter(it) } }
-            .filter { it.enabled && !it.allowOnly }.flatMap { it.rules }.associate { it.mac to it.name }
+    private fun blockedMacs(page: String): Map<String, String> =
+        optional { filter(page) }?.takeIf { it.enabled && !it.allowOnly }?.rules.orEmpty().associate { it.mac to it.name }
 
     fun setBlocked(mac: String, blocked: Boolean, name: String = "") {
         val target = normalMac(mac)
         try {
             if (blocked) block(target, name) else for (page in listOf(WIFI_FILTER, CABLE_FILTER)) unlist(page) { it.mac == target }
         } finally {
-            rules = null
+            rules.forEach { it.forget() }
         }
     }
 
@@ -373,7 +393,7 @@ class HuaweiRouter(
         try {
             limit(normalMac(mac), listOf(downMbps to "DestMACAddress", upMbps to "SourceMACAddress").filter { (it.first ?: 0.0) > 0 })
         } finally {
-            rules = null
+            rules.forEach { it.forget() }
         }
     }
 
@@ -642,7 +662,7 @@ class HuaweiRouter(
     // ---- port forwarding, DMZ and dynamic DNS
 
     /** Rules hang on the internet connection. On any other connection they are saved and do nothing. */
-    private fun internetConnection(): String {
+    private fun findInternetConnection(): String {
         val t = page("html/bbsp/common/getwanlist.asp", emptyMap())
         // Columns: status, mode, NAT, services, extra services, TR-069 only, IPv4.
         val found = mapOf("WanIP" to listOf(12, 13, 18, 26, 27, 28, 30), "WanPPP" to listOf(12, 13, 16, 27, 28, 29, 32)).flatMap { (ctor, at) ->
@@ -653,6 +673,12 @@ class HuaweiRouter(
         }
         return found.singleOrNull() ?: throw RouterException(Problem.Unsupported,
             if (found.isEmpty()) "The router shows no working internet connection, which this setting needs." else "The router has more than one internet connection. Use All settings for this.", 409)
+    }
+
+    /** Read again before a change, so a rule never lands on a connection that is gone. */
+    private fun currentConnection(): String {
+        connection.forget()
+        return connection.get()
     }
 
     private class Mapping(val path: String, val row: Map<String, String>, val ports: List<Map<String, String>>)
@@ -687,7 +713,7 @@ class HuaweiRouter(
         val x = "GROUP_a_x"
         val y = "GROUP_a_ya"
         val taken = attempt {
-            write("addcfgajax", FORWARDS, linkedMapOf(x to "${internetConnection()}.PortMapping", y to "$x.X_HW_Portlist"), mapOf(
+            write("addcfgajax", FORWARDS, linkedMapOf(x to "${currentConnection()}.PortMapping", y to "$x.X_HW_Portlist"), mapOf(
                 "$x.PortMappingEnabled" to if (f.enabled) "1" else "0", "$x.PortMappingDescription" to f.name, "$x.InternalClient" to f.internalIp,
                 "$x.RemoteHost" to "", "$x.X_HW_RemoteHostRange" to "", "$x.X_HW_ExternalIP" to "",
                 "$y.Protocol" to f.protocol, "$y.InternalPort" to if (span > 0) "${f.internalPort}:${f.internalPort + span}" else "${f.internalPort}",
@@ -713,10 +739,10 @@ class HuaweiRouter(
 
     private fun dmzRow(wan: String) = PageData.records(page(DMZ), "stDMZInfo", listOf("domain", "DMZEnable", "DMZHostIPAddress")).firstOrNull { it["domain"].orEmpty().startsWith("$wan.") }
 
-    fun dmz(): Dmz = dmzRow(internetConnection()).let { Dmz(it?.get("DMZEnable") == "1", it?.get("DMZHostIPAddress").orEmpty()) }
+    fun dmz(): Dmz = dmzRow(connection.get()).let { Dmz(it?.get("DMZEnable") == "1", it?.get("DMZHostIPAddress").orEmpty()) }
 
     fun setDmz(want: Dmz) {
-        val wan = internetConnection()
+        val wan = currentConnection()
         val row = dmzRow(wan)
         if (row == null && !want.enabled) return
         if (want.enabled) requireHomeAddress(want.ip)
@@ -727,11 +753,11 @@ class HuaweiRouter(
 
     private fun ddnsRow(wan: String) = PageData.records(page(DDNS), "stDdns").firstOrNull { it["domain"].orEmpty().startsWith("$wan.") }
 
-    fun ddns(): Ddns = ddnsRow(internetConnection()).let { Ddns(it?.get("Enable") == "1", it?.get("Provider").orEmpty(), it?.get("DomainName").orEmpty(), it?.get("Username").orEmpty()) }
+    fun ddns(): Ddns = ddnsRow(connection.get()).let { Ddns(it?.get("Enable") == "1", it?.get("Provider").orEmpty(), it?.get("DomainName").orEmpty(), it?.get("Username").orEmpty()) }
 
     /** An empty [password] keeps the saved one. */
     fun setDdns(want: Ddns, password: String) {
-        val wan = internetConnection()
+        val wan = currentConnection()
         val row = ddnsRow(wan)
         if (row == null && !want.enabled) return
         val same = row != null && row["Provider"] == want.provider

@@ -28,6 +28,10 @@ class FakeRouter : AutoCloseable {
     var forgetful = false
     var refuseWrite = 0
     var restarted = false
+    /** How long each answer takes. The real router is slow. */
+    @Volatile var delayMs = 0L
+    /** Every page asked for, oldest first. */
+    val asked: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf<String>())
     val forbidden = mutableSetOf<String>()
     val writes = mutableListOf<Write>()
     val wifiFilter = Filter()
@@ -80,6 +84,8 @@ class FakeRouter : AutoCloseable {
 
     private fun serve(x: HttpExchange) {
         val path = x.requestURI.path.drop(1)
+        Thread.sleep(delayMs)
+        asked += path.substringAfterLast('/')
         val form = parse(x.requestBody.readBytes().decodeToString())
         val query = parse(x.requestURI.rawQuery)
         when (path) {

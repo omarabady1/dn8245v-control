@@ -12,11 +12,12 @@ A Windows and Android app for the Huawei DN8245V-56, in place of the router's ow
 
 ## Status
 
-Every feature passes tests against a simulated router (`FakeRouter.kt`). **Nothing has been confirmed on a real DN8245V-56 yet.** Bawaba, the project the protocol comes from, reports that signing in and reading work on a real one.
+Every feature passes tests against a simulated router (`FakeRouter.kt`). On a real DN8245V-56, the Android app signs in and loads its screens. **Changes, such as blocking a device or saving Wi-Fi settings, have not been confirmed on a real one yet.**
 
 ## Good to know
 
 - The router allows one admin session. If you sign in to its web page while the app is open, the app steps aside for two minutes.
+- The router answers slowly and only one request at a time. The app shows what it last knew, asks again in the background, and lets the screen you opened go first.
 - Three wrong passwords lock the router for a while. The app never repeats a refused password.
 - The password is stored encrypted: by Windows for your account, and by the Android keystore on the phone. It is sent only to the router.
 - The router signs its own certificate. The app remembers the first one it sees and refuses a different one.

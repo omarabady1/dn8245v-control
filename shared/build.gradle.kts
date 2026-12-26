@@ -21,7 +21,6 @@ kotlin {
             api(libs.compose.foundation)
             api(libs.compose.material3)
             api(libs.compose.ui)
-            implementation(libs.compose.icons)
             api(libs.coroutines.core)
         }
         // Android and desktop both run on the JVM, so the router client and the screens live here.

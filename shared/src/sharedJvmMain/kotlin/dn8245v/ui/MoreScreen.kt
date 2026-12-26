@@ -19,45 +19,48 @@ private val NAMES = mapOf(
 
 @Composable
 fun MoreScreen(app: AppState) {
-    val toggles = rememberLoaded(app) { it.toggles() }
     var restarting by remember { mutableStateOf(false) }
+    val idle = app.working == null
+    val toggles = app.toggles.value
 
     @Composable fun switches(all: List<Toggle>) {
         for (t in all) {
             val (title, about) = NAMES[t.id] ?: (t.id to null)
-            SwitchRow(title, t.value == "1", app.working == null, about) { on -> app.change("Changing $title…", "$title is ${if (on) "on" else "off"}.", toggles::reload) { it.setToggle(t.id, if (on) "1" else "0") } }
+            SwitchRow(title, t.value == "1", idle, about) { on -> app.change("Changing $title…", "$title is ${if (on) "on" else "off"}.", app.toggles) { it.setToggle(t.id, if (on) "1" else "0") } }
         }
     }
 
     Page {
         item {
-            Section("All settings", "Opens the router's own pages, already signed in, for anything this app doesn't cover.") {
-                Button(app::openRouterPages) { Text("Open the router's pages") }
-            }
-        }
-        item { Section("Router") {
-            Show(toggles) { all ->
-                switches(all.filter { it.id == "led" || it.id == "upnp" })
-                all.firstOrNull { it.id == "firewall" }?.let { f ->
-                    Choices("Firewall", f.options, f.value, { it.replaceFirstChar(Char::uppercase) }) { v ->
-                        if (v != f.value && app.working == null) app.change("Changing the firewall…", "The firewall is set to $v.", toggles::reload) { it.setToggle("firewall", v) }
+            Section("Router", AppIcons.Router) {
+                Show(app.toggles, { app.refresh(listOf(app.toggles)) }, lines = 3) { all ->
+                    switches(all.filter { it.id == "led" || it.id == "upnp" })
+                    all.firstOrNull { it.id == "firewall" }?.let { f ->
+                        Choices("Firewall", f.options, f.value, { it.replaceFirstChar(Char::uppercase) }) { v ->
+                            if (v != f.value && idle) app.change("Changing the firewall…", "The firewall is set to $v.", app.toggles) { it.setToggle("firewall", v) }
+                        }
                     }
                 }
-            }
-            OutlinedButton({ restarting = true }, enabled = app.working == null) { Text("Restart the router") }
-        } }
-        toggles.value?.filter { it.id.startsWith("dos_") }?.takeIf { it.isNotEmpty() }?.let { item { Section("Attack protection", "Drops these known attacks from the internet.") { switches(it) } } }
-        toggles.value?.filter { it.id.startsWith("alg_") }?.takeIf { it.isNotEmpty() }?.let { item { Section("Helpers for older apps", "Turn one off only if that kind of app has trouble.") { switches(it) } } }
-        item {
-            Section("Account", "Signed in as ${app.username} at ${app.host}.") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(app::signOut) { Text("Sign out") }
-                    if (app.hasSavedPassword) TextButton(app::forgetPassword) { Text("Forget the saved password") }
+                OutlinedButton({ restarting = true }, Modifier.fillMaxWidth(), enabled = idle, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                    Icon(AppIcons.Restart, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Restart the router")
                 }
+            }
+        }
+        item {
+            Section("All settings", AppIcons.Settings, "The router's own pages, already signed in, for anything this app doesn't cover.") {
+                FilledTonalButton(app::openRouterPages, Modifier.fillMaxWidth()) { Icon(AppIcons.Open, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Open the router's pages") }
+            }
+        }
+        toggles?.filter { it.id.startsWith("dos_") }?.takeIf { it.isNotEmpty() }?.let { item { Section("Attack protection", AppIcons.Shield, "Drops these known attacks from the internet.") { Column { switches(it) } } } }
+        toggles?.filter { it.id.startsWith("alg_") }?.takeIf { it.isNotEmpty() }?.let { item { Section("Helpers for older apps", AppIcons.Puzzle, "Turn one off only if that kind of app has trouble.") { Column { switches(it) } } } }
+        item {
+            Section("Account", AppIcons.Account, "Signed in as ${app.username} at ${app.host}.") {
+                OutlinedButton(app::signOut, Modifier.fillMaxWidth()) { Text("Sign out") }
+                if (app.hasSavedPassword) TextButton(app::forgetPassword, Modifier.fillMaxWidth()) { Text("Forget the saved password") }
             }
         }
     }
     if (restarting) ConfirmDialog("Restart the router?", "Everyone goes offline for about three minutes.", "Restart", { restarting = false }) {
-        app.change("Restarting the router…", "The router is restarting. The app reconnects by itself.") { it.restart() }
+        app.change("Restarting the router…", "The router is restarting. The app reconnects by itself.", null) { it.restart() }
     }
 }
