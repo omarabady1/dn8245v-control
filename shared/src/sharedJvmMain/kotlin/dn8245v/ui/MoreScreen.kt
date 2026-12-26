@@ -6,6 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dn8245v.AppState
+import dn8245v.Look
 import dn8245v.router.Toggle
 
 private val NAMES = mapOf(
@@ -44,6 +45,12 @@ fun MoreScreen(app: AppState) {
                 OutlinedButton({ restarting = true }, Modifier.fillMaxWidth(), enabled = idle, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                     Icon(AppIcons.Restart, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Restart the router")
                 }
+            }
+        }
+        item {
+            Section("Appearance", AppIcons.Contrast) {
+                Choices("Colors", Look.entries, app.look, { it.label }, app::choose)
+                if (app.look == Look.Automatic) Note("Follows this device's light or dark setting.")
             }
         }
         item {

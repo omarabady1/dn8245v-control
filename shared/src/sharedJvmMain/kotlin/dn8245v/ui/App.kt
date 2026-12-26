@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import dn8245v.AppState
 import dn8245v.AppTheme
 import dn8245v.Loaded
+import dn8245v.Look
 import dn8245v.router.Problem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -35,7 +36,10 @@ private fun AppState.shownOn(tab: Tab): List<Loaded<*>> = when (tab) {
 }
 
 @Composable
-fun App(app: AppState, startTab: Tab = Tab.Overview, dark: Boolean = isSystemInDarkTheme()) = AppTheme(dark) {
+fun AppState.isDark() = when (look) { Look.Automatic -> isSystemInDarkTheme(); Look.Light -> false; Look.Dark -> true }
+
+@Composable
+fun App(app: AppState, startTab: Tab = Tab.Overview) = AppTheme(app.isDark()) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         if (app.signedIn) Home(app, startTab) else SignIn(app)
     }

@@ -8,7 +8,7 @@ A Windows and Android app for the Huawei DN8245V-56, in place of the router's ow
 | Devices | Who is online, signal, block and unblock, speed limits, names, website filter per device |
 | Wi-Fi | Name, password, security, channel, width, hiding, WPS, on and off, off hours |
 | Network | DNS, blocked websites, port forwarding, address range, DMZ, dynamic DNS |
-| More | Firewall, attack protection, UPnP, lights, app helpers, restart, and the router's own pages already signed in |
+| More | Firewall, attack protection, UPnP, lights, app helpers, restart, light or dark colors, and the router's own pages already signed in |
 
 ## Status
 

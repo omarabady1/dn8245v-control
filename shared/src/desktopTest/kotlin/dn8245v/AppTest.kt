@@ -90,6 +90,13 @@ class AppTest {
         assertNull(app.wifi.value, "nothing from the router may stay after sign-out")
     }
 
+    @Test fun `remembers the chosen colors`() {
+        val platform = MemoryPlatform()
+        assertEquals(Look.Automatic, app(platform).look)
+        app(platform).choose(Look.Light)
+        assertEquals(Look.Light, app(platform).look)
+    }
+
     @Test fun `the most urgent work goes next, and a cancelled one gives its turn away`() = runBlocking(Dispatchers.Default) {
         val turns = Turns()
         val order = java.util.Collections.synchronizedList(mutableListOf<String>())
@@ -132,8 +139,8 @@ class AppTest {
         fake.forwards += listOf("${FakeRouter.WAN}.PortMapping.1", "1", "192.168.1.4", "Minecraft", "TCP/UDP", "25565", "25565:25565")
         val app = app(MemoryPlatform())
         val out = File("build/screens").apply { mkdirs() }
-        fun shoot(name: String, width: Int, height: Int, density: Float, tab: Tab, waitMs: Long, tap: Offset? = null, dark: Boolean = false) {
-            val scene = ImageComposeScene(width, height, Density(density)) { App(app, tab, dark) }
+        fun shoot(name: String, width: Int, height: Int, density: Float, tab: Tab, waitMs: Long, tap: Offset? = null) {
+            val scene = ImageComposeScene(width, height, Density(density)) { App(app, tab) }
             var image = scene.render(System.nanoTime())
             fun run(ms: Long) { val end = System.currentTimeMillis() + ms; while (System.currentTimeMillis() < end) { Thread.sleep(30); image = scene.render(System.nanoTime()) } }
             run(waitMs)
@@ -146,6 +153,7 @@ class AppTest {
             File(out, "$name.png").writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
             scene.close()
         }
+        app.choose(Look.Light)
         shoot("phone-signin", 780, 1600, 2f, Tab.Overview, 300)
         app.signIn("right-pass")
         waitFor("speed") { app.speedHistory.size >= 2 && app.line.value != null }
@@ -158,7 +166,9 @@ class AppTest {
             shoot("phone-$t", 780, 1600, 2f, t, 1200)
             shoot("wide-$t", 1000, 760, 1f, t, 900)
         }
-        for (t in listOf(Tab.Overview, Tab.Devices, Tab.Wifi)) shoot("dark-$t", 780, 1600, 2f, t, 900, dark = true)
+        app.choose(Look.Dark)
+        for (t in Tab.entries) shoot("dark-$t", 780, 1600, 2f, t, 900)
+        app.choose(Look.Light)
         shoot("dialog-device", 780, 1600, 2f, Tab.Devices, 1500, tap = Offset(300f, 450f))
         shoot("dialog-wifi", 780, 1600, 2f, Tab.Wifi, 1500, tap = Offset(390f, 640f))
         shoot("dialog-forward", 780, 1600, 2f, Tab.Network, 1500, tap = Offset(690f, 965f))

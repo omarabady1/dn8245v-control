@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class Speed(val downMbps: Double, val upMbps: Double)
+enum class Look(val label: String) { Automatic("Automatic"), Light("Light"), Dark("Dark") }
 class Notice(val text: String, val isError: Boolean)
 
 /** Everything the screens show, and the one place that talks to the router. */
@@ -28,6 +29,10 @@ class AppState(
 
     var host by mutableStateOf(platform.load(HOST) ?: "192.168.1.1")
     var username by mutableStateOf(platform.load(USER) ?: "admin")
+    /** Light or dark, kept on this device. Automatic follows the phone or computer. */
+    var look by mutableStateOf(Look.entries.firstOrNull { it.name == platform.load(LOOK) } ?: Look.Automatic); private set
+    fun choose(new: Look) { look = new; platform.save(LOOK, new.name) }
+
     var remember by mutableStateOf(true)
     var signedIn by mutableStateOf(false); private set
     /** True from the start until the saved password was tried once. Signing out must not sign straight back in. */
@@ -261,6 +266,7 @@ class AppState(
 
     private companion object {
         const val HOST = "host"
+        const val LOOK = "look"
         const val USER = "username"
         const val PIN = "certificate."
         const val NAME = "name."
