@@ -105,8 +105,8 @@ private fun DeviceDialog(app: AppState, d: Device, own: Boolean, onClose: () -> 
                 HorizontalDivider()
                 Text("Speed limit", style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Field("Download, Mbps", down, Modifier.weight(1f), number = true) { down = it }
-                    Field("Upload, Mbps", up, Modifier.weight(1f), number = true) { up = it }
+                    Field("Down, Mbps", down, Modifier.weight(1f), number = true) { down = it }
+                    Field("Up, Mbps", up, Modifier.weight(1f), number = true) { up = it }
                 }
                 val (a, b) = parse(down) to parse(up)
                 Row(verticalAlignment = Alignment.CenterVertically) {

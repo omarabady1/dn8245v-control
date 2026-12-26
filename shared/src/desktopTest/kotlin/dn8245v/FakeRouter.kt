@@ -169,7 +169,7 @@ class FakeRouter : AutoCloseable {
                 row("DSLInfo", "d", "Up", 4999, 39999, 6000, 52000, 115, 90, "G.993.2", "VDSL2", 200, 310)
             "waninfo_tedata.asp" -> { received += 9_000_000; row("WANStats", "w", "", received / 12, "", "", "", received) }
             "GetLanUserDevInfo.asp" -> listOf(
-                listOf("192.168.1.2", PHONE, "SSID5", "Online", "\\xd9\\x87\\xd8\\xa7\\xd8\\xaa\\xd9\\x81"), listOf("192.168.1.3", TV, "LAN1", "Offline", "--"), listOf("192.168.1.4", LAPTOP, "SSID1", "Online", "Omar-Laptop"),
+                listOf("192.168.1.2", PHONE, "SSID5", "Online", "\\xd9\\x87\\xd8\\xa7\\xd8\\xaa\\xd9\\x81"), listOf("192.168.1.3", TV, "LAN1", "Offline", "--"), listOf("192.168.1.4", LAPTOP, "SSID1", "Online", "Old-Laptop"),
             ).joinToString("") { (ip, mac, port, status, name) -> row("USERDevice", "d", ip, mac.lowercase(), port, "", "", status, "", "", name) }
             "getassociateddeviceinfo.asp" -> row("stAssociatedDevice", "$lan.WLANConfiguration.5.AssociatedDevice.1", PHONE, 3700, "-", 866, -48) + row("stAssociatedDevice", "$lan.WLANConfiguration.1.AssociatedDevice.1", LAPTOP, 60, "-", 72, -71)
             "wlanmacfilter.asp" -> filter(wifiFilter) + wifiFilter.rules.joinToString("") { row("stMacFilter", it.path, it.ssid, it.name, it.mac) }

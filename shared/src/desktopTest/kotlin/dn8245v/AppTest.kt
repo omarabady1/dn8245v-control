@@ -1,6 +1,8 @@
 package dn8245v
 
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import dn8245v.router.*
 import dn8245v.ui.App
@@ -86,11 +88,17 @@ class AppTest {
         fake.forwards += listOf("${FakeRouter.WAN}.PortMapping.1", "1", "192.168.1.4", "Minecraft", "TCP/UDP", "25565", "25565:25565")
         val app = app(MemoryPlatform())
         val out = File("build/screens").apply { mkdirs() }
-        fun shoot(name: String, width: Int, height: Int, density: Float, tab: Tab, waitMs: Long) {
+        fun shoot(name: String, width: Int, height: Int, density: Float, tab: Tab, waitMs: Long, tap: Offset? = null) {
             val scene = ImageComposeScene(width, height, Density(density)) { App(app, tab) }
-            val end = System.currentTimeMillis() + waitMs
             var image = scene.render(System.nanoTime())
-            while (System.currentTimeMillis() < end) { Thread.sleep(30); image = scene.render(System.nanoTime()) }
+            fun run(ms: Long) { val end = System.currentTimeMillis() + ms; while (System.currentTimeMillis() < end) { Thread.sleep(30); image = scene.render(System.nanoTime()) } }
+            run(waitMs)
+            if (tap != null) {
+                scene.sendPointerEvent(PointerEventType.Press, tap)
+                run(50)
+                scene.sendPointerEvent(PointerEventType.Release, tap)
+                run(1200)
+            }
             File(out, "$name.png").writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
             scene.close()
         }
@@ -101,5 +109,8 @@ class AppTest {
             shoot("phone-$t", 780, 1600, 2f, t, 1200)
             shoot("wide-$t", 1000, 760, 1f, t, 900)
         }
+        shoot("dialog-device", 780, 1600, 2f, Tab.Devices, 1500, tap = Offset(300f, 380f))
+        shoot("dialog-wifi", 780, 1600, 2f, Tab.Wifi, 1500, tap = Offset(690f, 90f))
+        shoot("dialog-forward", 780, 1600, 2f, Tab.Network, 1500, tap = Offset(690f, 830f))
     }
 }
